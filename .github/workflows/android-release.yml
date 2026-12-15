@@ -77,7 +77,7 @@ jobs:
 
   build_android:
     name: Build Android Release
-    if: github.event_name != 'pull_request'
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -349,7 +349,7 @@ jobs:
 
       - name: Prepare GitHub Release metadata
         id: release_meta
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main') || inputs.create_github_release == true
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.create_github_release == true
         shell: bash
         run: |
           APP_VERSION=$(grep -E '^version:' pubspec.yaml | head -n 1 | awk '{print $2}' | tr -d '\r')
@@ -364,7 +364,7 @@ jobs:
           echo "app_version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main') || inputs.create_github_release == true
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.create_github_release == true
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release_meta.outputs.tag }}
