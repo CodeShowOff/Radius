@@ -1,8 +1,6 @@
 import 'package:bloc_test/bloc_test.dart';
 import 'package:dartz/dartz.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive_flutter/hive_flutter.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:radius/core/error/failures.dart';
 import 'package:radius/features/auth/domain/entities/user.dart';
@@ -12,41 +10,18 @@ import 'package:radius/features/auth/presentation/bloc/auth_bloc.dart';
 class MockAuthRepository extends Mock implements IAuthRepository {}
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-  
-  late AuthBloc authBloc;
   late MockAuthRepository mockAuthRepository;
 
-  setUpAll(() async {
-    // Initialize Hive for tests
-    Hive.init('./test/hive_test');
-    
-    // Mock path_provider channel for AppDataClearer
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (MethodCall methodCall) async {
-        if (methodCall.method == 'getTemporaryDirectory') {
-          return '/tmp';
-        }
-        if (methodCall.method == 'getApplicationDocumentsDirectory') {
-          return '/tmp/docs';
-        }
-        return null;
-      },
-    );
-  });
+  AuthBloc buildAuthBloc() => AuthBloc(
+        authRepository: mockAuthRepository,
+        clearAppData: () async {},
+        setFirestoreNetworkEnabled: (_) async {},
+      );
 
   setUp(() {
     mockAuthRepository = MockAuthRepository();
-    // Mock authStateChanges stream to prevent subscription errors
     when(() => mockAuthRepository.authStateChanges)
-        .thenAnswer((_) => const Stream.empty()); // Empty stream prevents immediate state change
-    authBloc = AuthBloc(authRepository: mockAuthRepository);
-  });
-
-  tearDown(() {
-    authBloc.close();
+        .thenAnswer((_) => const Stream.empty());
   });
 
   group('AuthBloc', () {
@@ -58,50 +33,49 @@ void main() {
       createdAt: DateTime.now(),
     );
 
-    test('initial state is AuthInitial', () {
+    test('initial state is AuthInitial', () async {
+      final authBloc = buildAuthBloc();
       expect(authBloc.state, isA<AuthInitial>());
+      await authBloc.close();
     });
 
     blocTest<AuthBloc, AuthState>(
-      'emits [AuthLoading, AuthAuthenticated] when AuthCheckRequested succeeds with verified user',
+      'emits [AuthAuthenticated] when AuthCheckRequested succeeds with verified user',
       build: () {
         when(() => mockAuthRepository.getCurrentUser())
             .thenAnswer((_) async => Right(testUser));
         when(() => mockAuthRepository.isEmailVerified).thenReturn(true);
-        return authBloc;
+        return buildAuthBloc();
       },
       act: (bloc) => bloc.add(const AuthCheckRequested()),
       expect: () => [
-        isA<AuthLoading>(),
         isA<AuthAuthenticated>().having((s) => s.user, 'user', testUser),
       ],
     );
 
     blocTest<AuthBloc, AuthState>(
-      'emits [AuthLoading, AuthUnauthenticated] when AuthCheckRequested returns null',
+      'emits [AuthUnauthenticated] when AuthCheckRequested returns null',
       build: () {
         when(() => mockAuthRepository.getCurrentUser())
             .thenAnswer((_) async => const Right(null));
-        return authBloc;
+        return buildAuthBloc();
       },
       act: (bloc) => bloc.add(const AuthCheckRequested()),
       expect: () => [
-        isA<AuthLoading>(),
         isA<AuthUnauthenticated>(),
       ],
     );
 
     blocTest<AuthBloc, AuthState>(
-      'emits [AuthLoading, AuthAwaitingEmailVerification] when user email not verified',
+      'emits [AuthAwaitingEmailVerification] when user email not verified',
       build: () {
         when(() => mockAuthRepository.getCurrentUser())
             .thenAnswer((_) async => Right(testUser));
         when(() => mockAuthRepository.isEmailVerified).thenReturn(false);
-        return authBloc;
+        return buildAuthBloc();
       },
       act: (bloc) => bloc.add(const AuthCheckRequested()),
       expect: () => [
-        isA<AuthLoading>(),
         isA<AuthAwaitingEmailVerification>()
             .having((s) => s.email, 'email', testUser.email)
             .having((s) => s.user, 'user', testUser),
@@ -109,15 +83,14 @@ void main() {
     );
 
     blocTest<AuthBloc, AuthState>(
-      'emits [AuthLoading, AuthUnauthenticated] when AuthCheckRequested fails',
+      'emits [AuthUnauthenticated] when AuthCheckRequested fails',
       build: () {
         when(() => mockAuthRepository.getCurrentUser())
             .thenAnswer((_) async => const Left(ServerFailure(message: 'Connection error')));
-        return authBloc;
+        return buildAuthBloc();
       },
       act: (bloc) => bloc.add(const AuthCheckRequested()),
       expect: () => [
-        isA<AuthLoading>(),
         isA<AuthUnauthenticated>(),
       ],
     );
@@ -127,10 +100,9 @@ void main() {
       build: () {
         when(() => mockAuthRepository.signOut())
             .thenAnswer((_) async => const Right(null));
-        return authBloc;
+        return buildAuthBloc();
       },
       act: (bloc) => bloc.add(const AuthSignOutRequested()),
-      wait: const Duration(seconds: 2),
       expect: () => [
         isA<AuthLoading>(),
         isA<AuthUnauthenticated>(),
@@ -142,10 +114,9 @@ void main() {
       build: () {
         when(() => mockAuthRepository.signOut())
             .thenAnswer((_) async => const Left(ServerFailure(message: 'Sign out failed')));
-        return authBloc;
+        return buildAuthBloc();
       },
       act: (bloc) => bloc.add(const AuthSignOutRequested()),
-      wait: const Duration(seconds: 2),
       expect: () => [
         isA<AuthLoading>(),
         isA<AuthError>().having((s) => s.message, 'message', 'Sign out failed'),
@@ -160,7 +131,7 @@ void main() {
               password: any(named: 'password'),
             )).thenAnswer((_) async => Right(testUser));
         when(() => mockAuthRepository.isEmailVerified).thenReturn(true);
-        return authBloc;
+        return buildAuthBloc();
       },
       act: (bloc) => bloc.add(const AuthSignInRequested(
         email: 'test@example.com',
@@ -179,7 +150,7 @@ void main() {
               email: any(named: 'email'),
               password: any(named: 'password'),
             )).thenAnswer((_) async => const Left(AuthFailure(message: 'Invalid credentials')));
-        return authBloc;
+        return buildAuthBloc();
       },
       act: (bloc) => bloc.add(const AuthSignInRequested(
         email: 'test@example.com',

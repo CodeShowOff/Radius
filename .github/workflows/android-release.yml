@@ -34,7 +34,7 @@ on:
       create_github_release:
         description: 'Attach built APK/AAB to a GitHub Release (direct phone download without zip)'
         type: boolean
-        default: false
+        default: true
       allow_debug_signing:
         description: 'Allow debug signing fallback ONLY if release keystore secrets are not configured yet'
         type: boolean
@@ -73,7 +73,7 @@ jobs:
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
       - name: Run unit & widget tests
-        run: flutter test
+        run: flutter test --timeout 30s
 
   build_android:
     name: Build Android Release
@@ -349,7 +349,7 @@ jobs:
 
       - name: Prepare GitHub Release metadata
         id: release_meta
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.create_github_release == true
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main') || inputs.create_github_release == true
         shell: bash
         run: |
           APP_VERSION=$(grep -E '^version:' pubspec.yaml | head -n 1 | awk '{print $2}' | tr -d '\r')
@@ -364,10 +364,11 @@ jobs:
           echo "app_version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.create_github_release == true
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main') || inputs.create_github_release == true
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release_meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           name: Radius Android ${{ steps.release_meta.outputs.app_version }} (Build #${{ github.run_number }})
           prerelease: ${{ steps.release_meta.outputs.prerelease }}
           generate_release_notes: true

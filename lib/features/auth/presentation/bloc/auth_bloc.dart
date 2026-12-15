@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -23,6 +23,8 @@ part 'auth_state.dart';
 /// with in-progress manual auth operations.
 class AuthBloc extends Bloc<AuthEvent, AuthState> {
   final IAuthRepository _authRepository;
+  final Future<void> Function() _clearAppData;
+  final Future<void> Function(bool enabled) _setFirestoreNetworkEnabled;
   StreamSubscription<User?>? _authStateSubscription;
 
   /// Flag to indicate an auth operation is in progress.
@@ -35,8 +37,16 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
   /// a redundant Firestore query and state churn on startup.
   bool _initialCheckDone = false;
 
-  AuthBloc({required IAuthRepository authRepository})
-      : _authRepository = authRepository,
+  AuthBloc({
+    required IAuthRepository authRepository,
+    Future<void> Function()? clearAppData,
+    Future<void> Function(bool enabled)? setFirestoreNetworkEnabled,
+  })  : _authRepository = authRepository,
+        _clearAppData = clearAppData ?? AppDataClearer.clearAllAppData,
+        _setFirestoreNetworkEnabled = setFirestoreNetworkEnabled ??
+            ((enabled) => enabled
+                ? FirebaseFirestore.instance.enableNetwork()
+                : FirebaseFirestore.instance.disableNetwork()),
         super(AuthInitial()) {
     on<AuthCheckRequested>(_onAuthCheckRequested);
     on<AuthSignInRequested>(_onSignInRequested);
@@ -112,7 +122,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     try {
       // Re-enable Firestore network if it was disabled during sign-out.
       // Sign-in needs Firestore to fetch the user profile document.
-      try { await FirebaseFirestore.instance.enableNetwork(); } catch (_) {}
+      try { await _setFirestoreNetworkEnabled(true); } catch (_) {}
 
       final result = await _authRepository.signInWithEmail(
         email: event.email,
@@ -164,7 +174,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
 
     try {
       // Re-enable Firestore network if it was disabled during sign-out.
-      try { await FirebaseFirestore.instance.enableNetwork(); } catch (_) {}
+      try { await _setFirestoreNetworkEnabled(true); } catch (_) {}
 
       final result = await _authRepository.signInWithGoogle();
 
@@ -186,7 +196,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
 
     try {
       // Re-enable Firestore network if it was disabled during sign-out.
-      try { await FirebaseFirestore.instance.enableNetwork(); } catch (_) {}
+      try { await _setFirestoreNetworkEnabled(true); } catch (_) {}
 
       final result = await _authRepository.registerWithEmail(
         email: event.email,
@@ -219,23 +229,27 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
       // run before Firebase Auth sign-out to avoid PERMISSION_DENIED.
 
       // 1. Clean up real-time services (sets offline, cancels Firestore listeners)
-      try {
-        await getIt<RealTimeDataManager>().signOut();
-      } catch (_) {}
+      if (getIt.isRegistered<RealTimeDataManager>()) {
+        try {
+          await getIt<RealTimeDataManager>().signOut();
+        } catch (_) {}
+      }
 
       // 2. Remove notification token (needs Firestore write access).
       // Timeout: Firestore write + FCM deleteToken can hang on poor network.
-      try {
-        await getIt<NotificationService>().removeToken()
-            .timeout(const Duration(seconds: 5));
-      } catch (_) {}
+      if (getIt.isRegistered<NotificationService>()) {
+        try {
+          await getIt<NotificationService>().removeToken()
+              .timeout(const Duration(seconds: 5));
+        } catch (_) {}
+      }
 
       // 3. Clear ALL local app data (equivalent to Android's "Clear Data").
       // This wipes Hive boxes, in-memory caches, image cache, temp files,
       // and notifications so the next session starts completely fresh.
       // Timeout: file I/O can stall on locked handles or slow storage.
       try {
-        await AppDataClearer.clearAllAppData()
+        await _clearAppData()
             .timeout(const Duration(seconds: 10));
       } catch (_) {
         // Data clearing is best-effort; don't block sign-out if it fails.
@@ -257,7 +271,9 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
       // orphaned native Firestore listeners which then received
       // PERMISSION_DENIED errors from the server.
       // The disabled state is in-memory only and resets on app restart.
-      await FirebaseFirestore.instance.disableNetwork();
+      try {
+        await _setFirestoreNetworkEnabled(false);
+      } catch (_) {}
 
       // === NOW SIGN OUT (Firebase Auth) ===
       final result = await _authRepository.signOut();
@@ -418,12 +434,17 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     super.onChange(change);
     
     // Manage Stream Chat connection state
-    if (change.nextState is AuthAuthenticated && change.currentState is! AuthAuthenticated) {
-      // User just became authenticated, connect them to Stream
-      getIt<StreamTokenService>().connectUser(getIt<StreamChatClient>());
-    } else if (change.nextState is AuthUnauthenticated && change.currentState is! AuthUnauthenticated) {
-      // User just signed out, disconnect from Stream
-      getIt<StreamTokenService>().disconnectUser(getIt<StreamChatClient>());
+    if (getIt.isRegistered<StreamTokenService>() &&
+        getIt.isRegistered<StreamChatClient>()) {
+      if (change.nextState is AuthAuthenticated &&
+          change.currentState is! AuthAuthenticated) {
+        // User just became authenticated, connect them to Stream
+        getIt<StreamTokenService>().connectUser(getIt<StreamChatClient>());
+      } else if (change.nextState is AuthUnauthenticated &&
+          change.currentState is! AuthUnauthenticated) {
+        // User just signed out, disconnect from Stream
+        getIt<StreamTokenService>().disconnectUser(getIt<StreamChatClient>());
+      }
     }
   }
 
