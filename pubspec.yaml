@@ -111,6 +111,7 @@ flutter:
 
   assets:
     - assets/locations.json
+    - assets/icon/app_icon.png
 
 flutter_launcher_icons:
   android: "launcher_icon"  # Disables adaptive icons

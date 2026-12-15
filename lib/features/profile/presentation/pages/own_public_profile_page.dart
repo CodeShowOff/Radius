@@ -1,4 +1,4 @@
-﻿import 'package:cached_network_image/cached_network_image.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
@@ -219,64 +219,22 @@ class _OwnPublicProfilePageState extends State<OwnPublicProfilePage> {
                                 runSpacing: 8,
                                 children: [
                                   if (vibe?.isNotEmpty == true)
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 12, vertical: 6),
-                                      decoration: BoxDecoration(
-                                        color: theme.colorScheme.primaryContainer.withValues(alpha: 0.4),
-                                        borderRadius: BorderRadius.circular(20),
-                                        border: Border.all(
-                                          color: theme.colorScheme.primary.withValues(alpha: 0.2),
-                                        ),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(
-                                            Icons.electric_bolt,
-                                            size: 14,
-                                            color: theme.colorScheme.primary,
-                                          ),
-                                          const SizedBox(width: 6),
-                                          Text(
-                                            vibe!,
-                                            style: theme.textTheme.labelMedium?.copyWith(
-                                              color: theme.colorScheme.primary,
-                                              fontWeight: FontWeight.w600,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
+                                    _buildTagPill(
+                                      theme: theme,
+                                      icon: Icons.electric_bolt,
+                                      label: vibe!,
+                                      containerColor:
+                                          theme.colorScheme.primaryContainer,
+                                      accentColor: theme.colorScheme.primary,
                                     ),
                                   if (mood?.isNotEmpty == true)
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 12, vertical: 6),
-                                      decoration: BoxDecoration(
-                                        color: theme.colorScheme.secondaryContainer.withValues(alpha: 0.4),
-                                        borderRadius: BorderRadius.circular(20),
-                                        border: Border.all(
-                                          color: theme.colorScheme.secondary.withValues(alpha: 0.2),
-                                        ),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(
-                                            Icons.mood,
-                                            size: 14,
-                                            color: theme.colorScheme.secondary,
-                                          ),
-                                          const SizedBox(width: 6),
-                                          Text(
-                                            mood!,
-                                            style: theme.textTheme.labelMedium?.copyWith(
-                                              color: theme.colorScheme.secondary,
-                                              fontWeight: FontWeight.w600,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
+                                    _buildTagPill(
+                                      theme: theme,
+                                      icon: Icons.mood,
+                                      label: mood!,
+                                      containerColor:
+                                          theme.colorScheme.secondaryContainer,
+                                      accentColor: theme.colorScheme.secondary,
                                     ),
                                 ],
                               ),
@@ -339,6 +297,49 @@ class _OwnPublicProfilePageState extends State<OwnPublicProfilePage> {
           },
         );
       },
+    );
+  }
+
+  Widget _buildTagPill({
+    required ThemeData theme,
+    required IconData icon,
+    required String label,
+    required Color containerColor,
+    required Color accentColor,
+  }) {
+    final isDark = theme.brightness == Brightness.dark;
+    // Keep the dark-mode translucent purple pill, and use solid purple in light
+    // mode so white text/icons stay readable in both themes.
+    final backgroundColor =
+        isDark ? containerColor.withValues(alpha: 0.4) : accentColor;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: backgroundColor,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: accentColor.withValues(alpha: 0.2),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            icon,
+            size: 14,
+            color: Colors.white,
+          ),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: Colors.white,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

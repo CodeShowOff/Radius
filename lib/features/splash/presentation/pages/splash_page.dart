@@ -1,8 +1,9 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../core/router/routes.dart';
+import '../../../../core/widgets/radius_logo.dart';
 import '../../../auth/presentation/bloc/auth_bloc.dart';
 
 /// Splash screen shown during app initialization.
@@ -88,11 +89,7 @@ class _SplashPageState extends State<SplashPage>
                 mainAxisAlignment: MainAxisAlignment.center,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
-                    Icons.radar,
-                    size: 64,
-                    color: theme.colorScheme.primary,
-                  ),
+                  const RadiusLogo(size: 72),
                   const SizedBox(height: 24),
                   Text(
                     'Radius',

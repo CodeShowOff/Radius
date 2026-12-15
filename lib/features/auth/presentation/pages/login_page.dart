@@ -1,8 +1,9 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../core/router/routes.dart';
+import '../../../../core/widgets/radius_logo.dart';
 import '../bloc/auth_bloc.dart';
 import '../widgets/auth_error_dialog.dart';
 import '../widgets/social_sign_in_button.dart';
@@ -186,11 +187,7 @@ class _LoginPageState extends State<LoginPage>
   Widget _buildHeader(BuildContext context) {
     return Column(
       children: [
-        Icon(
-          Icons.radar,
-          size: 80,
-          color: Theme.of(context).colorScheme.primary,
-        ),
+        const RadiusLogo(size: 88),
         const SizedBox(height: 16),
         Text(
           'Radius',

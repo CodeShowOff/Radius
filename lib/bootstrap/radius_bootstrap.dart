@@ -17,6 +17,7 @@ import '../core/services/logging/device_log.dart';
 import '../core/services/notifications/notification_navigation_service.dart';
 import '../core/services/notifications/notification_service.dart';
 import '../core/theme/app_theme.dart';
+import '../core/widgets/radius_logo.dart';
 import '../firebase_options.dart';
 
 class RadiusBootstrap extends StatefulWidget {
@@ -279,11 +280,7 @@ class _BootstrapScreen extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
-                        Icon(
-                          Icons.radar,
-                          size: 64,
-                          color: colorScheme.primary,
-                        ),
+                        const RadiusLogo(size: 72),
                         const SizedBox(height: 16),
                         Text(
                           'Radius',

@@ -1,0 +1,406 @@
+name: Android Release Build
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+    paths-ignore:
+      - 'docs/**'
+      - 'website/**'
+      - 'backend/**'
+      - 'personal_notes/**'
+      - '*.md'
+  pull_request:
+    branches:
+      - main
+    paths-ignore:
+      - 'docs/**'
+      - 'website/**'
+      - 'backend/**'
+      - 'personal_notes/**'
+      - '*.md'
+  workflow_dispatch:
+    inputs:
+      build_mode:
+        description: 'Android package output format'
+        type: choice
+        default: 'split-apk'
+        options:
+          - split-apk
+          - universal-apk
+          - aab
+      create_github_release:
+        description: 'Attach built APK/AAB to a GitHub Release (direct phone download without zip)'
+        type: boolean
+        default: false
+      allow_debug_signing:
+        description: 'Allow debug signing fallback ONLY if release keystore secrets are not configured yet'
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  analyze_and_test:
+    name: Analyze & Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.0'
+          channel: 'stable'
+          cache: true
+
+      - name: Install Dart/Flutter dependencies
+        run: flutter pub get
+
+      - name: Run code generation
+        run: dart run build_runner build --delete-conflicting-outputs
+
+      - name: Analyze Dart code
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Run unit & widget tests
+        run: flutter test
+
+  build_android:
+    name: Build Android Release
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.0'
+          channel: 'stable'
+          cache: true
+
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/**/*.gradle*', 'pubspec.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Accept Android SDK licenses
+        shell: bash
+        run: |
+          SDK_MANAGER=""
+          if [ -x "${ANDROID_HOME:-}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDK_MANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          elif [ -x "${ANDROID_HOME:-}/tools/bin/sdkmanager" ]; then
+            SDK_MANAGER="${ANDROID_HOME}/tools/bin/sdkmanager"
+          fi
+          if [ -n "$SDK_MANAGER" ]; then
+            yes | "$SDK_MANAGER" --licenses >/dev/null 2>&1 || true
+          fi
+
+      - name: Tune Gradle JVM settings for runner RAM
+        shell: bash
+        run: |
+          TOTAL_MEM_MB=$(free -m | awk '/^Mem:/{print $2}')
+          echo "Detected runner RAM: ${TOTAL_MEM_MB} MB"
+          if [ "$TOTAL_MEM_MB" -le 9000 ]; then
+            JVM_ARGS="-Xmx4G -XX:MaxMetaspaceSize=1536m -XX:ReservedCodeCacheSize=512m -XX:+HeapDumpOnOutOfMemoryError"
+            WORKERS_MAX="2"
+          else
+            JVM_ARGS="-Xmx6G -XX:MaxMetaspaceSize=2G -XX:ReservedCodeCacheSize=512m -XX:+HeapDumpOnOutOfMemoryError"
+            WORKERS_MAX="4"
+          fi
+          sed -i "s|^org\.gradle\.jvmargs=.*|org.gradle.jvmargs=${JVM_ARGS}|" android/gradle.properties
+          {
+            echo ""
+            echo "org.gradle.daemon=false"
+            echo "org.gradle.workers.max=${WORKERS_MAX}"
+          } >> android/gradle.properties
+
+      - name: Configure Android release signing
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ALLOW_DEBUG_SIGNING: ${{ inputs.allow_debug_signing || 'false' }}
+        run: |
+          python3 - <<'PY'
+          import base64
+          import os
+          import subprocess
+          import sys
+
+          ks_b64 = os.environ.get("ANDROID_KEYSTORE_BASE64", "").strip()
+          ks_pass = os.environ.get("ANDROID_KEYSTORE_PASSWORD", "")
+          key_pass = os.environ.get("ANDROID_KEY_PASSWORD", "")
+          key_alias = os.environ.get("ANDROID_KEY_ALIAS", "").strip()
+          allow_debug = os.environ.get("ALLOW_DEBUG_SIGNING", "false").lower() == "true"
+
+          missing = [
+              name
+              for name, val in [
+                  ("ANDROID_KEYSTORE_BASE64", ks_b64),
+                  ("ANDROID_KEYSTORE_PASSWORD", ks_pass),
+                  ("ANDROID_KEY_PASSWORD", key_pass),
+                  ("ANDROID_KEY_ALIAS", key_alias),
+              ]
+              if not val
+          ]
+
+          if missing:
+              if allow_debug:
+                  print(
+                      f"::warning::Missing signing secrets ({', '.join(missing)}). "
+                      "Building with DEBUG signing because allow_debug_signing=true."
+                  )
+                  with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
+                      env_file.write("IS_RELEASE_SIGNED=false\n")
+                  sys.exit(0)
+
+              print(
+                  f"::error::Missing required Android signing secrets: {', '.join(missing)}. "
+                  "Add them in GitHub -> Repository Settings -> Secrets and variables -> Actions."
+              )
+              sys.exit(1)
+
+          ks_path = os.path.join(
+              os.environ["GITHUB_WORKSPACE"], "android", "app", "upload-keystore.jks"
+          )
+          try:
+              cleaned_b64 = "".join(ks_b64.split())
+              ks_bytes = base64.b64decode(cleaned_b64, validate=True)
+          except Exception as exc:
+              print(f"::error::ANDROID_KEYSTORE_BASE64 is not valid base64: {exc}")
+              sys.exit(1)
+
+          with open(ks_path, "wb") as ks_file:
+              ks_file.write(ks_bytes)
+
+          proc = subprocess.run(
+              [
+                  "keytool",
+                  "-list",
+                  "-keystore",
+                  ks_path,
+                  "-storepass",
+                  ks_pass,
+                  "-alias",
+                  key_alias,
+              ],
+              stdout=subprocess.PIPE,
+              stderr=subprocess.PIPE,
+              text=True,
+          )
+          if proc.returncode != 0:
+              print(
+                  "::error::Could not open keystore with ANDROID_KEYSTORE_PASSWORD "
+                  f"and ANDROID_KEY_ALIAS='{key_alias}'. Check your secret values."
+              )
+              sys.exit(1)
+
+          def escape_prop(val: str) -> str:
+              return val.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r")
+
+          kp_path = os.path.join(
+              os.environ["GITHUB_WORKSPACE"], "android", "key.properties"
+          )
+          with open(kp_path, "w", encoding="utf-8") as kp_file:
+              kp_file.write(f"storePassword={escape_prop(ks_pass)}\n")
+              kp_file.write(f"keyPassword={escape_prop(key_pass)}\n")
+              kp_file.write(f"keyAlias={escape_prop(key_alias)}\n")
+              kp_file.write(f"storeFile={escape_prop(ks_path)}\n")
+
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
+              env_file.write("IS_RELEASE_SIGNED=true\n")
+
+          print(f"Release keystore verified and configured for alias '{key_alias}'.")
+          PY
+
+      - name: Configure Android local.properties (Maps API Key)
+        shell: bash
+        env:
+          MAPS_API_KEY: ${{ secrets.MAPS_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os
+
+          maps_key = os.environ.get("MAPS_API_KEY", "").strip()
+          if not maps_key:
+              print("::warning::MAPS_API_KEY secret is not set. Google Maps tiles will not load in the built APK.")
+          else:
+              escaped = maps_key.replace("\\", "\\\\").replace("\n", "").replace("\r", "")
+              lp_path = os.path.join(os.environ["GITHUB_WORKSPACE"], "android", "local.properties")
+              with open(lp_path, "a", encoding="utf-8") as lp_file:
+                  lp_file.write(f"\nMAPS_API_KEY={escaped}\n")
+              print("Configured MAPS_API_KEY in android/local.properties.")
+          PY
+
+      - name: Install Dart/Flutter dependencies
+        run: flutter pub get
+
+      - name: Run code generation
+        run: dart run build_runner build --delete-conflicting-outputs
+
+      - name: Build Android Release (${{ inputs.build_mode || 'split-apk' }})
+        shell: bash
+        env:
+          MAPS_API_KEY: ${{ secrets.MAPS_API_KEY }}
+          RADIUS_MANUFACTURER_ID: ${{ secrets.RADIUS_MANUFACTURER_ID || vars.RADIUS_MANUFACTURER_ID }}
+          BACKEND_URL: ${{ secrets.BACKEND_URL || vars.BACKEND_URL }}
+          BUILD_MODE: ${{ inputs.build_mode || 'split-apk' }}
+        run: |
+          DART_DEFINES=("--dart-define=RADIUS_ENV=prod")
+          if [ -n "${RADIUS_MANUFACTURER_ID:-}" ]; then
+            DART_DEFINES+=("--dart-define=RADIUS_MANUFACTURER_ID=${RADIUS_MANUFACTURER_ID}")
+          fi
+          if [ -n "${BACKEND_URL:-}" ]; then
+            DART_DEFINES+=("--dart-define=BACKEND_URL=${BACKEND_URL}")
+          fi
+
+          case "$BUILD_MODE" in
+            split-apk)
+              flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64 "${DART_DEFINES[@]}"
+              ;;
+            universal-apk)
+              flutter build apk --release "${DART_DEFINES[@]}"
+              ;;
+            aab)
+              flutter build appbundle --release "${DART_DEFINES[@]}"
+              ;;
+            *)
+              echo "::error::Unsupported build_mode: $BUILD_MODE"
+              exit 1
+              ;;
+          esac
+
+      - name: Verify APK files and signing certificate
+        shell: bash
+        env:
+          BUILD_MODE: ${{ inputs.build_mode || 'split-apk' }}
+        run: |
+          if [ "$BUILD_MODE" = "aab" ]; then
+            ls -lh build/app/outputs/bundle/release/*.aab
+            exit 0
+          fi
+
+          shopt -s nullglob
+          APKS=(build/app/outputs/flutter-apk/*.apk)
+          if [ ${#APKS[@]} -eq 0 ]; then
+            echo "::error::No APK files found in build/app/outputs/flutter-apk/"
+            exit 1
+          fi
+
+          APKSIGNER=$(find "${ANDROID_HOME}/build-tools" -maxdepth 2 -name apksigner -type f | sort -V | tail -n 1 || true)
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner not found under ${ANDROID_HOME}/build-tools"
+            exit 1
+          fi
+
+          for apk in "${APKS[@]}"; do
+            echo "Verifying $apk..."
+            ls -lh "$apk"
+            CERT_INFO=$("$APKSIGNER" verify --print-certs "$apk")
+            echo "$CERT_INFO"
+            if [ "${IS_RELEASE_SIGNED:-false}" = "true" ] && echo "$CERT_INFO" | grep -q "CN=Android Debug"; then
+              echo "::error::$apk was signed with the Android Debug key instead of the release keystore!"
+              exit 1
+            fi
+          done
+
+      - name: Clean up temporary secret files
+        if: always()
+        shell: bash
+        run: |
+          rm -f android/app/upload-keystore.jks android/key.properties android/local.properties
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: radius-android-${{ inputs.build_mode || 'split-apk' }}-build-${{ github.run_number }}
+          path: |
+            build/app/outputs/flutter-apk/*.apk
+            build/app/outputs/bundle/release/*.aab
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Prepare GitHub Release metadata
+        id: release_meta
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.create_github_release == true
+        shell: bash
+        run: |
+          APP_VERSION=$(grep -E '^version:' pubspec.yaml | head -n 1 | awk '{print $2}' | tr -d '\r')
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          else
+            SAFE_VER="${APP_VERSION/+/-b}"
+            echo "tag=v${SAFE_VER}-ci.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "app_version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.create_github_release == true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release_meta.outputs.tag }}
+          name: Radius Android ${{ steps.release_meta.outputs.app_version }} (Build #${{ github.run_number }})
+          prerelease: ${{ steps.release_meta.outputs.prerelease }}
+          generate_release_notes: true
+          files: |
+            build/app/outputs/flutter-apk/*.apk
+            build/app/outputs/bundle/release/*.aab
+
+      - name: Write build summary
+        if: success()
+        shell: bash
+        env:
+          BUILD_MODE: ${{ inputs.build_mode || 'split-apk' }}
+        run: |
+          APP_VERSION=$(grep -E '^version:' pubspec.yaml | head -n 1 | awk '{print $2}' | tr -d '\r')
+          {
+            echo "## Radius Android Release Build"
+            echo ""
+            echo "- **Version:** \`${APP_VERSION}\`"
+            echo "- **Build Mode:** \`${BUILD_MODE}\`"
+            echo "- **Release Signed:** \`${IS_RELEASE_SIGNED:-false}\`"
+            echo ""
+            if [ "$BUILD_MODE" != "aab" ]; then
+              echo "### Built APKs"
+              echo "| File | Size | SHA-256 |"
+              echo "| --- | --- | --- |"
+              for apk in build/app/outputs/flutter-apk/*.apk; do
+                SIZE=$(du -h "$apk" | cut -f1)
+                SHA=$(sha256sum "$apk" | awk '{print $1}')
+                echo "| \`$(basename "$apk")\` | ${SIZE} | \`${SHA}\` |"
+              done
+              echo ""
+              echo "> **Which APK should I install on my phone?**"
+              echo "> - **Modern Android phones (2017+):** \`app-arm64-v8a-release.apk\`"
+              echo "> - **Older 32-bit Android devices:** \`app-armeabi-v7a-release.apk\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

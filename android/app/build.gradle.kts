@@ -25,8 +25,11 @@ if (localPropertiesFile.exists()) {
     localProperties.load(FileInputStream(localPropertiesFile))
 }
 
-// Get Maps API key from local.properties
-val mapsApiKey: String = localProperties.getProperty("MAPS_API_KEY") ?: ""
+// Get Maps API key from local.properties, falling back to MAPS_API_KEY env var (useful in CI)
+val mapsApiKey: String =
+    localProperties.getProperty("MAPS_API_KEY")?.takeIf { it.isNotBlank() }
+        ?: System.getenv("MAPS_API_KEY")?.takeIf { it.isNotBlank() }
+        ?: ""
 
 android {
     namespace = "com.codeshowoff.radius"

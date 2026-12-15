@@ -106,14 +106,26 @@ class _ConnectionsViewState extends State<_ConnectionsView>
               elevation: 0,
               backgroundColor: theme.colorScheme.surface,
               surfaceTintColor: theme.colorScheme.surface,
+              leading: _isSearching
+                  ? IconButton(
+                      icon: const Icon(Icons.close),
+                      tooltip: 'Close Search',
+                      onPressed: () {
+                        _searchController.clear();
+                        setState(() {
+                          _isSearching = false;
+                          _searchQuery = '';
+                        });
+                      },
+                    )
+                  : IconButton(
+                      icon: const Icon(Icons.search),
+                      tooltip: 'Search Messages',
+                      onPressed: () => setState(() => _isSearching = true),
+                    ),
               title: _isSearching
-                  ? Container(
+                  ? SizedBox(
                       height: 40,
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.surfaceContainerHighest,
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
                       child: TextField(
                         controller: _searchController,
                         autofocus: true,
@@ -121,32 +133,34 @@ class _ConnectionsViewState extends State<_ConnectionsView>
                         decoration: InputDecoration(
                           hintText: 'Search network...',
                           hintStyle: TextStyle(color: theme.colorScheme.outline),
-                          border: InputBorder.none,
+                          filled: true,
+                          fillColor: theme.colorScheme.surfaceContainerHighest,
                           isDense: true,
-                          contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 10,
+                          ),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(20),
+                            borderSide: BorderSide.none,
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(20),
+                            borderSide: BorderSide.none,
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(20),
+                            borderSide: BorderSide(
+                              color: theme.colorScheme.primary,
+                              width: 2,
+                            ),
+                          ),
                         ),
                         onChanged: (val) => setState(() => _searchQuery = val),
                       ),
                     )
                   : const Text('Connections'),
               actions: [
-                if (_isSearching)
-                  IconButton(
-                    icon: const Icon(Icons.close),
-                    onPressed: () {
-                      _searchController.clear();
-                      setState(() {
-                        _isSearching = false;
-                        _searchQuery = '';
-                      });
-                    },
-                  )
-                else
-                  IconButton(
-                    icon: const Icon(Icons.search),
-                    tooltip: 'Search Messages',
-                    onPressed: () => setState(() => _isSearching = true),
-                  ),
                 IconButton(
                   icon: const Icon(Icons.person_add_alt_1),
                   tooltip: 'Add Connection',
